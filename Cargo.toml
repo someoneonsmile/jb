@@ -1,0 +1,22 @@
+[package]
+name = "jb"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+description = "极简后台任务登记簿：启动、停止、查看长驻后台命令"
+license = "MIT"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+libc = "0.2"
+ringlog = { git = "https://github.com/someoneonsmile/ringlog", rev = "89b0ab6320a71718e1395abbe9d3febe98e0206b" }
+
+[build-dependencies]
+clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
+clap_mangen = "0"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
