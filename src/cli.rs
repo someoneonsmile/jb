@@ -83,10 +83,6 @@ pub struct Args {
     #[arg(short = 'a', long = "all")]
     pub all: bool,
 
-    /// 配合 -r -a 的长选项写法
-    #[arg(long = "restart-all")]
-    pub restart_all: bool,
-
     /// 启动临时任务：jb -s 后连定义带日志一起丢掉
     #[arg(short = 't', long = "temp")]
     pub temp: bool,
@@ -166,7 +162,6 @@ impl Args {
             kill,
             restart,
             all,
-            restart_all,
             temp,
             drop,
             clean,
@@ -179,7 +174,7 @@ impl Args {
         active += follow.is_some() as u8;
         active += stop.is_some() as u8;
         active += kill.is_some() as u8;
-        active += (restart || restart_all) as u8;
+        active += restart as u8;
         active += temp as u8;
         active += drop.is_some() as u8;
         active += clean as u8;
@@ -188,7 +183,7 @@ impl Args {
         if active > 1 {
             return Err(usage_error("选项不能同时使用，一次只做一件事"));
         }
-        if all && !(restart || restart_all) {
+        if all && !restart {
             return Err(usage_error("-a 只能与 -r 一起使用"));
         }
 
@@ -218,11 +213,11 @@ impl Args {
                 return Err(usage_error("用法：jb -d <名字>"));
             }
             Mode::Drop { name }
-        } else if restart || restart_all {
+        } else if restart {
             if args.len() > 1 {
                 return Err(usage_error("用法：jb -r [名字]"));
             }
-            if all || restart_all {
+            if all {
                 if !args.is_empty() {
                     return Err(usage_error("用法：jb -r -a"));
                 }
