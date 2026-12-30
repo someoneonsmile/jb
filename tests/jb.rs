@@ -182,6 +182,31 @@ fn short_options_work() {
 }
 
 #[test]
+fn all_option_for_stop_kill_rm() {
+    let env = Env::new();
+    env.start("a", &["sleep", "30"]);
+    env.start("b", &["sleep", "30"]);
+
+    env.ok(&["stop", "-a"]);
+    let list = env.ok(&[]);
+    assert_eq!(list.matches("stopped").count(), 2, "{list}");
+
+    env.ok(&["restart", "a"]);
+    env.ok(&["restart", "b"]);
+    env.ok(&["kill", "--all"]);
+    let list = env.ok(&[]);
+    assert_eq!(list.matches("exited").count(), 2, "{list}");
+
+    env.ok(&["rm", "-a"]);
+    assert!(env.ok(&[]).contains("还没有登记任何任务"));
+
+    // --all 与任务名互斥，且必须提供目标。
+    assert!(!env.run(&["stop", "--all", "a"]).status.success());
+    assert!(!env.run(&["kill"]).status.success());
+    assert!(!env.run(&["rm"]).status.success());
+}
+
+#[test]
 fn temp_task_is_dropped_on_stop_and_clean_removes_crashed() {
     let env = Env::new();
     let out = env.ok(&["start", "--temp", "tmp", "--", "sleep", "30"]);

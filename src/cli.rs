@@ -78,14 +78,30 @@ pub enum Command {
     },
     /// 停止任务（整组进程一起收）；持久任务保留定义
     Stop {
+        /// 停止全部任务
+        #[arg(short = 'a', long = "all", conflicts_with = "names")]
+        all: bool,
         /// 任务名
-        #[arg(value_name = "NAME", required = true, num_args = 1..)]
+        #[arg(
+            value_name = "NAME",
+            num_args = 1..,
+            required_unless_present = "all",
+            conflicts_with = "all"
+        )]
         names: Vec<String>,
     },
     /// 只杀进程（整组），保留运行记录
     Kill {
+        /// 终止全部任务
+        #[arg(short = 'a', long = "all", conflicts_with = "names")]
+        all: bool,
         /// 任务名
-        #[arg(value_name = "NAME", required = true, num_args = 1..)]
+        #[arg(
+            value_name = "NAME",
+            num_args = 1..,
+            required_unless_present = "all",
+            conflicts_with = "all"
+        )]
         names: Vec<String>,
     },
     /// 重启任务；全部重启用 --all
@@ -105,8 +121,16 @@ pub enum Command {
     /// 停止进程并删除记录
     #[command(alias = "remove")]
     Rm {
+        /// 删除全部任务的记录（运行中的先停止进程）
+        #[arg(short = 'a', long = "all", conflicts_with = "names")]
+        all: bool,
         /// 任务名
-        #[arg(value_name = "NAME", required = true, num_args = 1..)]
+        #[arg(
+            value_name = "NAME",
+            num_args = 1..,
+            required_unless_present = "all",
+            conflicts_with = "all"
+        )]
         names: Vec<String>,
     },
     /// 清掉临时任务退出后留下的记录和日志

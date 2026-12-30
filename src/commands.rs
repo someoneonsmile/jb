@@ -52,6 +52,24 @@ pub fn print_names(store: &Store) -> Result<(), String> {
     Ok(())
 }
 
+/// 所有合法且非符号链接的任务名（--all 用），跳过非法记录和符号链接目录。
+pub fn all_names(store: &Store) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for name in all_entries(store)? {
+        if !valid_name(&name) {
+            eprintln!("jb: 跳过非法记录 {name}");
+            continue;
+        }
+        let dir = store.dir(&name);
+        if is_symlink(&dir) {
+            eprintln!("jb: 跳过符号链接目录 {}", dir.display());
+            continue;
+        }
+        names.push(name);
+    }
+    Ok(names)
+}
+
 fn fmt_dur(s: u64) -> String {
     if s < 60 {
         format!("{s}s")

@@ -64,11 +64,21 @@ fn dispatch(store: &Store, command: Command) -> Result<(), String> {
             let _lock = store.lock()?;
             commands::start(store, &name, temp, &command)
         }
-        Command::Stop { names } => {
+        Command::Stop { all: true, .. } => {
+            let _lock = store.lock()?;
+            let names = commands::all_names(store)?;
+            each(&names, |name| commands::stop(store, name))
+        }
+        Command::Stop { all: false, names } => {
             let _lock = store.lock()?;
             each(&names, |name| commands::stop(store, name))
         }
-        Command::Kill { names } => {
+        Command::Kill { all: true, .. } => {
+            let _lock = store.lock()?;
+            let names = commands::all_names(store)?;
+            each(&names, |name| commands::kill(store, name))
+        }
+        Command::Kill { all: false, names } => {
             let _lock = store.lock()?;
             each(&names, |name| commands::kill(store, name))
         }
@@ -80,7 +90,12 @@ fn dispatch(store: &Store, command: Command) -> Result<(), String> {
             let _lock = store.lock()?;
             each(&names, |name| commands::restart(store, name))
         }
-        Command::Rm { names } => {
+        Command::Rm { all: true, .. } => {
+            let _lock = store.lock()?;
+            let names = commands::all_names(store)?;
+            each(&names, |name| commands::remove(store, name))
+        }
+        Command::Rm { all: false, names } => {
             let _lock = store.lock()?;
             each(&names, |name| commands::remove(store, name))
         }
