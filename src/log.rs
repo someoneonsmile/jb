@@ -65,12 +65,8 @@ pub fn prepare(log: &Path, max: u64) -> Result<(), String> {
     Ok(())
 }
 
-pub fn show(store: &Store, name: &str, lines: &str, out: &mut dyn Write) -> Result<(), String> {
+pub fn show(store: &Store, name: &str, lines: u64, out: &mut dyn Write) -> Result<(), String> {
     let log = store.log_path(name);
-    let lines = match lines.parse::<u64>() {
-        Ok(n) if lines.bytes().all(|b| b.is_ascii_digit()) => n,
-        _ => 50,
-    };
     if !log.is_file() {
         return Err(format!("没有名为 '{name}' 的日志"));
     }
@@ -118,20 +114,25 @@ fn tail_to(log: &Path, lines: u64, out: &mut dyn Write) -> Result<(), String> {
     Ok(())
 }
 
-pub fn follow(store: &Store, name: &str) -> Result<(), String> {
+pub fn follow(store: &Store, name: &str, lines: u64) -> Result<(), String> {
     let log = store.log_path(name);
     if !log.is_file() {
         return Err(format!("没有名为 '{name}' 的日志"));
     }
     if is_ringlog(&log) {
         let reader = Reader::open(&log).map_err(|e| format!("{e}"))?;
-        ringlog::app::follow::run(&reader, true, StartPos::Last(20), Duration::from_millis(20))
-            .map_err(|e| format!("{e}"))
+        ringlog::app::follow::run(
+            &reader,
+            true,
+            StartPos::Last(lines),
+            Duration::from_millis(20),
+        )
+        .map_err(|e| format!("{e}"))
     } else {
         let err = Command::new("tail")
             .arg("-F")
             .arg("-n")
-            .arg("20")
+            .arg(lines.to_string())
             .arg(&log)
             .exec();
         Err(format!("无法运行 tail: {err}"))

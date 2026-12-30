@@ -4,51 +4,38 @@ use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use ringlog::engine::{LineSplitter, Ring};
 
-pub fn run(args: &[OsString]) -> ExitCode {
-    match run_inner(args) {
-        Ok(code) => ExitCode::from(code),
-        Err(_) => ExitCode::FAILURE,
-    }
+fn spawn(command: &[OsString], stdout: Stdio, stderr: Stdio) -> io::Result<std::process::Child> {
+    let (program, args) = command
+        .split_first()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "内部命令缺少要执行的命令"))?;
+    Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn()
 }
 
-fn run_inner(args: &[OsString]) -> io::Result<u8> {
-    if args.len() != 4 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "内部命令参数错误",
-        ));
-    }
-    let pid_path = &args[0];
-    let log_path = &args[1];
-    let max = args[2]
-        .to_str()
-        .and_then(|v| v.parse::<u64>().ok())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "日志上限非法"))?;
-    let cmd = args[3]
-        .to_str()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "命令不是 UTF-8"))?;
-    let log_path = std::path::PathBuf::from(log_path);
-
+pub fn run(
+    pid_path: &Path,
+    log_path: &Path,
+    max: u64,
+    command: &[OsString],
+) -> io::Result<ExitCode> {
     fs::write(pid_path, std::process::id().to_string())?;
 
     if max > 0 {
-        let mut ring = Ring::open(&log_path, max, false)?;
+        let mut ring = Ring::open(log_path, max, false)?;
         let (reader, writer) = UnixStream::pair()?;
         let err_writer = writer.try_clone()?;
         let writer: std::os::fd::OwnedFd = writer.into();
         let err_writer: std::os::fd::OwnedFd = err_writer.into();
-        let mut child = Command::new("sh")
-            .arg("-c")
-            .arg(cmd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(writer))
-            .stderr(Stdio::from(err_writer))
-            .spawn()?;
-        drop(child.stdin.take());
+        let mut child = spawn(command, Stdio::from(writer), Stdio::from(err_writer))?;
 
         let mut splitter = LineSplitter::new(ring.capacity());
         let mut reader = io::BufReader::new(reader);
@@ -70,23 +57,17 @@ fn run_inner(args: &[OsString]) -> io::Result<u8> {
         let file = OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&log_path)?;
+            .open(log_path)?;
         let err = file.try_clone()?;
-        let mut child = Command::new("sh")
-            .arg("-c")
-            .arg(cmd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(file))
-            .stderr(Stdio::from(err))
-            .spawn()?;
+        let mut child = spawn(command, Stdio::from(file), Stdio::from(err))?;
         let status = child.wait()?;
         Ok(exit_code(status))
     }
 }
 
-fn exit_code(status: std::process::ExitStatus) -> u8 {
+fn exit_code(status: std::process::ExitStatus) -> ExitCode {
     status
         .code()
         .and_then(|c| u8::try_from(c).ok())
-        .unwrap_or(1)
+        .map_or(ExitCode::FAILURE, ExitCode::from)
 }

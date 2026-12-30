@@ -1,7 +1,9 @@
 //! 状态目录与任务记录：路径、锁、任务状态判定。
 
 use std::env;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, Permissions, TryLockError};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -222,12 +224,32 @@ impl Store {
         ins
     }
 
-    pub fn read_cmd(&self, name: &str) -> String {
+    /// 读取启动命令。新格式是 NUL 分隔的 argv；旧版本留下的单行
+    /// shell 命令不含 NUL，按 `sh -c <原文>` 兼容。
+    pub fn read_cmd_args(&self, name: &str) -> Vec<OsString> {
         let Ok(bytes) = fs::read(self.cmd_path(name)) else {
-            return String::new();
+            return Vec::new();
         };
-        let text = String::from_utf8_lossy(&bytes);
-        text.lines().next().unwrap_or("").to_string()
+        if !bytes.contains(&0) {
+            let text = String::from_utf8_lossy(&bytes);
+            let text = text.trim_end_matches(['\n', '\r']);
+            if text.is_empty() {
+                return Vec::new();
+            }
+            return vec![
+                OsString::from("sh"),
+                OsString::from("-c"),
+                OsString::from(text),
+            ];
+        }
+        let mut args: Vec<OsString> = bytes
+            .split(|b| *b == 0)
+            .map(|part| OsString::from_vec(part.to_vec()))
+            .collect();
+        if args.last().is_some_and(|arg| arg.is_empty()) {
+            args.pop();
+        }
+        args
     }
 
     pub fn drop_record(&self, name: &str) -> std::io::Result<()> {

@@ -1,7 +1,9 @@
 //! 各子命令的实现：启动、停止、杀进程、重启、删除、清理、列表与日志。
 
+use std::ffi::OsString;
 use std::fs::{self, Permissions};
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -30,6 +32,14 @@ fn all_entries(store: &Store) -> Result<Vec<String>, String> {
     }
     names.sort();
     Ok(names)
+}
+
+/// 把命令的 argv 拼成一行，仅用于列表展示。
+fn display_cmd(args: &[OsString]) -> String {
+    args.iter()
+        .map(|arg| arg.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub fn print_names(store: &Store) -> Result<(), String> {
@@ -108,7 +118,10 @@ pub fn list(store: &Store) -> Result<(), String> {
         }
         let ins = store.inspect(&name);
         let typ = if ins.temp { "temp" } else { "keep" };
-        let cmd: String = store.read_cmd(&name).chars().take(70).collect();
+        let cmd: String = display_cmd(&store.read_cmd_args(&name))
+            .chars()
+            .take(70)
+            .collect();
         let row = match ins.state {
             State::Running => {
                 let up = fmt_dur(uptime_secs(store, &name));
@@ -163,28 +176,28 @@ pub fn list(store: &Store) -> Result<(), String> {
     print_table(&rows);
 
     if dead > 0 {
-        println!("\n有 {dead} 个已退出（崩溃或关机留下的运行记录），jb -r <名字> 可重新拉起");
+        println!("\n有 {dead} 个已退出（崩溃或关机留下的运行记录），jb restart <名字> 可重新拉起");
         if dead_tmp > 0 {
-            println!("其中 {dead_tmp} 个临时任务可用 jb -c 清掉记录");
+            println!("其中 {dead_tmp} 个临时任务可用 jb clean 清掉记录");
         }
     }
     if stopped > 0 {
         println!(
-            "\n有 {stopped} 个已显式停止：jb -r -a 全部拉起，jb -r <名字> 单独拉起，jb -d <名字> 删除记录"
+            "\n有 {stopped} 个已显式停止：jb restart --all 全部拉起，jb restart <名字> 单独拉起，jb rm <名字> 删除记录"
         );
     }
     if unver > 0 {
         println!(
-            "\n有 {unver} 个无法校验（pid 还活着但缺启动时间），jb -s/-k/-c/-d 不会动它们；\n核对无误后手工删掉 {}/<名字>/pid 和 <名字>/start 即可",
+            "\n有 {unver} 个无法校验（pid 还活着但缺启动时间），jb stop/kill/rm 不会动它们；\n核对无误后手工删掉 {}/<名字>/pid 和 <名字>/start 即可",
             store.root().display()
         );
     }
     Ok(())
 }
 
-pub fn start(store: &Store, name: &str, temp: bool, cmd: &str) -> Result<(), String> {
+pub fn start(store: &Store, name: &str, temp: bool, cmd: &[OsString]) -> Result<(), String> {
     if name.is_empty() || cmd.is_empty() {
-        return Err("用法：jb [-t] <名字> <命令...>".to_string());
+        return Err("用法：jb start [--temp] <名字> -- <命令...>".to_string());
     }
     check_name(name)?;
 
@@ -192,7 +205,7 @@ pub fn start(store: &Store, name: &str, temp: bool, cmd: &str) -> Result<(), Str
     match ins.state {
         State::Running => {
             return Err(format!(
-                "'{name}' 已经在跑（pid {}）；要重启用 jb -r {name}",
+                "'{name}' 已经在跑（pid {}）；要重启用 jb restart {name}",
                 ins.pid_display
             ));
         }
@@ -237,17 +250,26 @@ pub fn start(store: &Store, name: &str, temp: bool, cmd: &str) -> Result<(), Str
     }
     log::prepare(&store.log_path(name), max)?;
 
-    fs::write(store.cmd_path(name), format!("{cmd}\n"))
+    let mut cmd_bytes = Vec::new();
+    for arg in cmd {
+        cmd_bytes.extend_from_slice(arg.as_bytes());
+        cmd_bytes.push(0);
+    }
+    fs::write(store.cmd_path(name), cmd_bytes)
         .map_err(|e| format!("无法写入 {}: {e}", store.cmd_path(name).display()))?;
 
     let exe = std::env::current_exe().map_err(|e| format!("无法定位 jb 可执行文件: {e}"))?;
     let mut command = Command::new(exe);
     command
-        .arg("--__internal-run")
+        .arg("internal-run")
+        .arg("--pid-file")
         .arg(store.pid_path(name))
+        .arg("--log-file")
         .arg(store.log_path(name))
+        .arg("--log-max")
         .arg(max.to_string())
-        .arg(cmd)
+        .arg("--")
+        .args(cmd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -301,19 +323,19 @@ pub fn start(store: &Store, name: &str, temp: bool, cmd: &str) -> Result<(), Str
     if store.inspect(name).state != State::Running {
         eprintln!("jb: '{name}' 启动后立刻退出了，日志：");
         let mut err = io::stderr().lock();
-        let _ = log::show(store, name, "8", &mut err);
+        let _ = log::show(store, name, 8, &mut err);
         return Err(String::new());
     }
 
     let log_path = store.log_path(name);
     if temp {
         println!(
-            "jb: 已启动 {name}（临时）  pid={pid}  日志={}（-s 后连记录一起丢弃）",
+            "jb: 已启动 {name}（临时）  pid={pid}  日志={}（jb stop 后连记录一起丢弃）",
             log_path.display()
         );
     } else {
         println!(
-            "jb: 已启动 {name}（持久）  pid={pid}  日志={}（-s 后记录保留，可 jb -r 再拉起）",
+            "jb: 已启动 {name}（持久）  pid={pid}  日志={}（jb stop 后记录保留，可 jb restart 再拉起）",
             log_path.display()
         );
     }
@@ -353,7 +375,9 @@ pub fn stop(store: &Store, name: &str) -> Result<(), String> {
             ));
         }
         State::Stopped => {
-            println!("jb: '{name}' 已经停下了（jb -r {name} 可再拉起，jb -d {name} 可删除记录）");
+            println!(
+                "jb: '{name}' 已经停下了（jb restart {name} 可再拉起，jb rm {name} 可删除记录）"
+            );
             return Ok(());
         }
         State::Missing => return Err(format!("没有名为 '{name}' 的任务")),
@@ -379,7 +403,7 @@ pub fn stop(store: &Store, name: &str) -> Result<(), String> {
             println!("jb: '{name}' 早已退出（临时任务记录已清）");
         } else {
             let _ = store.clear_run_record(name);
-            println!("jb: '{name}' 早已退出（运行记录已清，定义保留：jb -r {name} 可再拉起）");
+            println!("jb: '{name}' 早已退出（运行记录已清，定义保留：jb restart {name} 可再拉起）");
         }
         return Ok(());
     }
@@ -398,7 +422,7 @@ pub fn stop(store: &Store, name: &str) -> Result<(), String> {
     } else {
         let _ = store.clear_run_record(name);
         println!(
-            "jb: 已停止 {name}（pid {pid}，整组 {} 个进程），定义保留：jb -r {name} 可再拉起，jb -d {name} 可删除",
+            "jb: 已停止 {name}（pid {pid}，整组 {} 个进程），定义保留：jb restart {name} 可再拉起，jb rm {name} 可删除",
             outcome.count
         );
     }
@@ -417,7 +441,7 @@ pub fn kill(store: &Store, name: &str) -> Result<(), String> {
         }
         State::Missing => return Err(format!("没有名为 '{name}' 的任务")),
         State::Stopped => {
-            println!("jb: '{name}' 已经停下了（jb -r {name} 可再拉起）");
+            println!("jb: '{name}' 已经停下了（jb restart {name} 可再拉起）");
             return Ok(());
         }
         State::Unverified => {
@@ -442,12 +466,12 @@ pub fn kill(store: &Store, name: &str) -> Result<(), String> {
     }
     if ins.temp {
         println!(
-            "jb: 已终止 {name} 的进程（pid {pid}，整组 {} 个进程），运行记录保留（临时任务可用 jb -c 清理）",
+            "jb: 已终止 {name} 的进程（pid {pid}，整组 {} 个进程），运行记录保留（临时任务可用 jb clean 清理）",
             outcome.count
         );
     } else {
         println!(
-            "jb: 已终止 {name} 的进程（pid {pid}，整组 {} 个进程），运行记录保留：jb -r {name} 可重新拉起，jb -d {name} 可删除",
+            "jb: 已终止 {name} 的进程（pid {pid}，整组 {} 个进程），运行记录保留：jb restart {name} 可重新拉起，jb rm {name} 可删除",
             outcome.count
         );
     }
@@ -467,7 +491,7 @@ pub fn restart(store: &Store, name: &str) -> Result<(), String> {
     if is_symlink(&cmd_path) {
         return Err(format!("{} 是符号链接，拒绝按它执行", cmd_path.display()));
     }
-    let cmd = store.read_cmd(name);
+    let cmd = store.read_cmd_args(name);
     if cmd.is_empty() {
         return Err(format!("'{name}' 的命令记录是空的"));
     }
@@ -485,7 +509,7 @@ pub fn restart(store: &Store, name: &str) -> Result<(), String> {
     start(store, name, temp, &cmd)
 }
 
-pub fn restart_all(store: &Store, include_stopped: bool) -> Result<(), String> {
+pub fn restart_all(store: &Store) -> Result<(), String> {
     let entries = all_entries(store)?;
     let mut total = 0usize;
     for name in &entries {
@@ -494,12 +518,12 @@ pub fn restart_all(store: &Store, include_stopped: bool) -> Result<(), String> {
         }
     }
     if total == 0 {
-        println!("jb: 没有可重启的任务（还没有登记任何任务，或者记录都被 jb -d 删掉了）");
+        println!("jb: 没有可重启的任务（还没有登记任何任务，或者记录都被 jb rm 删掉了）");
         return Ok(());
     }
     println!("jb: 重启全部 {total} 个任务");
 
-    let (mut ok, mut fail, mut unver, mut stopped) = (0usize, 0usize, 0usize, 0usize);
+    let (mut ok, mut fail, mut unver) = (0usize, 0usize, 0usize);
     for name in entries {
         if !valid_name(&name) {
             eprintln!("jb: 跳过非法记录 {name}");
@@ -511,11 +535,6 @@ pub fn restart_all(store: &Store, include_stopped: bool) -> Result<(), String> {
             continue;
         }
         let ins = store.inspect(&name);
-        if ins.state == State::Stopped && !include_stopped {
-            eprintln!("jb: 跳过 {name}（被 jb -s 显式停止；要拉起用 jb -r {name}）");
-            stopped += 1;
-            continue;
-        }
         if ins.state == State::Unverified {
             eprintln!("jb: 跳过 {name}（pid 还活着但缺启动时间，无法确认）");
             unver += 1;
@@ -539,9 +558,6 @@ pub fn restart_all(store: &Store, include_stopped: bool) -> Result<(), String> {
     }
     if unver > 0 {
         summary.push_str(&format!("，{unver} 个跳过"));
-    }
-    if stopped > 0 {
-        summary.push_str(&format!("，{stopped} 个显式停止已跳过"));
     }
     println!("{summary}");
     Ok(())
@@ -578,12 +594,14 @@ pub fn clean(store: &Store) -> Result<(), String> {
         println!("没有需要清理的临时任务");
     }
     if kept > 0 {
-        println!("保留了 {kept} 个持久任务的定义（要删用 jb -d <名字>，要重启用 jb -r <名字>）");
+        println!(
+            "保留了 {kept} 个持久任务的定义（要删用 jb rm <名字>，要重启用 jb restart <名字>）"
+        );
     }
     Ok(())
 }
 
-pub fn drop_job(store: &Store, name: &str) -> Result<(), String> {
+pub fn remove(store: &Store, name: &str) -> Result<(), String> {
     check_name(name)?;
     let ins = store.inspect(name);
     match ins.state {
@@ -594,14 +612,29 @@ pub fn drop_job(store: &Store, name: &str) -> Result<(), String> {
             ));
         }
         State::Missing => return Err(format!("没有名为 '{name}' 的任务记录")),
-        State::Running => {
-            return Err(format!("'{name}' 还在跑，先 jb -s {name} 再来删记录"));
-        }
         State::Unverified => {
             return Err(format!(
-                "'{name}' 的 pid 还活着，但缺启动时间无法确认是它；核对后手工删掉 {}/pid 和 start",
-                store.dir(name).display()
+                "'{name}' 的 pid {} 还活着，但缺启动时间无法确认是它；不发送信号，记录保留",
+                ins.pid_display
             ));
+        }
+        State::Running => {
+            if ins.pid_bad {
+                return Err(pid_bad_message(store, name, &ins, false));
+            }
+            let pid = ins.pid.ok_or_else(|| format!("'{name}' 的 pid 记录非法"))?;
+            let outcome = process::terminate_group(pid, &ins.start);
+            if !outcome.stopped {
+                return Err(format!("停不掉 '{name}'（pid {pid}），记录保留"));
+            }
+            store
+                .drop_record(name)
+                .map_err(|e| format!("无法删除 {}: {e}", store.dir(name).display()))?;
+            println!(
+                "jb: 已删除 {name}（pid {pid}，整组 {} 个进程已终止）",
+                outcome.count
+            );
+            return Ok(());
         }
         _ => {}
     }
@@ -612,13 +645,13 @@ pub fn drop_job(store: &Store, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn show_log(store: &Store, name: &str, lines: &str) -> Result<(), String> {
+pub fn show_log(store: &Store, name: &str, lines: u64) -> Result<(), String> {
     check_name(name)?;
     let mut out = io::stdout().lock();
     log::show(store, name, lines, &mut out)
 }
 
-pub fn follow_log(store: &Store, name: &str) -> Result<(), String> {
+pub fn follow_log(store: &Store, name: &str, lines: u64) -> Result<(), String> {
     check_name(name)?;
-    log::follow(store, name)
+    log::follow(store, name, lines)
 }

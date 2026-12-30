@@ -29,12 +29,22 @@ paru -S jb-nightly-bin
 
 ```bash
 jb --help
-jb dsh-web dsh --profile web              # 启动持久任务
-jb -t ffmpeg 'ffmpeg -i in.mp4 out.mkv'   # 启动临时任务（停止后丢弃记录）
-jb -l dsh-web                             # 看日志（默认最后 50 行）
-jb -s dsh-web                             # 停止
-jb -r dsh-web                             # 重启
-jb -d dsh-web                             # 删除记录
+jb list                                  # 列出任务
+jb start dsh-web -- dsh --profile web    # 启动持久任务
+jb start --temp ffmpeg -- ffmpeg -i in.mp4 out.mkv  # 启动临时任务（停止后丢弃记录）
+jb log dsh-web                           # 看日志（默认最后 50 行）
+jb log -f dsh-web                        # 持续跟随
+jb stop dsh-web                          # 停止（持久任务保留定义）
+jb restart dsh-web                       # 重启
+jb restart --all                         # 重启全部（含已停止的）
+jb rm dsh-web                            # 停止并删除记录
+jb list --names                          # 只列任务名
+```
+
+命令按 argv 原样执行，不经过 shell；需要管道或重定向时显式使用 `sh -c`：
+
+```bash
+jb start asr-monitor -- sh -c 'asr --source monitor | subview --vertical'
 ```
 
 ## 开发
