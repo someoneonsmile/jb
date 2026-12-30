@@ -2,6 +2,8 @@
 
 极简后台任务登记簿：启动、停止、查看长驻后台命令
 
+目前仅支持 Linux（依赖 `/proc` 判定进程状态）。
+
 ## 安装
 
 从源码：
@@ -61,7 +63,7 @@ git push origin v0.1.0
 
 推送 tag 后 GitHub Actions 会自动：
 
-1. 交叉编译 5 个平台（Linux x86_64 gnu/musl、Linux arm64、macOS x86_64/arm64）
+1. 交叉编译 3 个 Linux 平台（x86_64 gnu/musl、arm64 gnu）
 2. 创建 GitHub Release（带分类 changelog）
 3. 更新 AUR 稳定版包
 
