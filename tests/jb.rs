@@ -157,12 +157,37 @@ fn restart_all_includes_stopped() {
 }
 
 #[test]
-fn restart_all_conflicts_with_names_and_requires_a_target() {
+fn restart_default_skips_stopped_and_all_includes_them() {
+    let env = Env::new();
+    env.start("a", &["sleep", "30"]);
+    env.start("b", &["sleep", "30"]);
+    env.stop("a");
+    env.ok(&["kill", "b"]);
+
+    env.ok(&["restart"]);
+    let list = env.ok(&[]);
+    assert!(list.contains("a") && list.contains("stopped"), "{list}");
+    assert!(list.contains("b") && list.contains("running"), "{list}");
+
+    env.ok(&["restart", "--all"]);
+    let list = env.ok(&[]);
+    assert_eq!(list.matches("running").count(), 2, "{list}");
+    assert!(!list.contains("stopped"), "{list}");
+
+    env.stop("a");
+    env.stop("b");
+    env.rm("a");
+    env.rm("b");
+}
+
+#[test]
+fn restart_all_conflicts_with_names() {
     let env = Env::new();
     let out = env.run(&["restart", "--all", "a"]);
     assert!(!out.status.success());
+    // 无参数时重启全部未停止的任务（没有任务时也成功）。
     let out = env.run(&["restart"]);
-    assert!(!out.status.success());
+    assert!(out.status.success());
 }
 
 #[test]

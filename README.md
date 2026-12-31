@@ -36,6 +36,7 @@ jb log dsh-web                           # 看日志（默认最后 50 行）
 jb log -f dsh-web                        # 持续跟随
 jb stop dsh-web                          # 停止（持久任务保留定义）
 jb restart dsh-web                       # 重启
+jb restart                               # 重启全部未停止的任务
 jb restart --all                         # 重启全部（含已停止的）
 jb rm dsh-web                            # 停止并删除记录
 jb list --names                          # 只列任务名

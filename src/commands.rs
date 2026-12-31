@@ -201,7 +201,7 @@ pub fn list(store: &Store) -> Result<(), String> {
     }
     if stopped > 0 {
         println!(
-            "\n有 {stopped} 个已显式停止：jb restart --all 全部拉起，jb restart <名字> 单独拉起，jb rm <名字> 删除记录"
+            "\n有 {stopped} 个已显式停止：jb restart 会跳过它们，jb restart --all 连它们一起拉起，jb restart <名字> 单独拉起，jb rm <名字> 删除记录"
         );
     }
     if unver > 0 {
@@ -527,21 +527,11 @@ pub fn restart(store: &Store, name: &str) -> Result<(), String> {
     start(store, name, temp, &cmd)
 }
 
-pub fn restart_all(store: &Store) -> Result<(), String> {
+/// 重启全部任务；默认跳过被 jb stop 显式停止的任务，include_stopped 为真时一并拉起。
+pub fn restart_all(store: &Store, include_stopped: bool) -> Result<(), String> {
     let entries = all_entries(store)?;
-    let mut total = 0usize;
-    for name in &entries {
-        if valid_name(name) && !is_symlink(&store.dir(name)) {
-            total += 1;
-        }
-    }
-    if total == 0 {
-        println!("jb: 没有可重启的任务（还没有登记任何任务，或者记录都被 jb rm 删掉了）");
-        return Ok(());
-    }
-    println!("jb: 重启全部 {total} 个任务");
-
-    let (mut ok, mut fail, mut unver) = (0usize, 0usize, 0usize);
+    let mut targets = Vec::new();
+    let mut stopped = 0usize;
     for name in entries {
         if !valid_name(&name) {
             eprintln!("jb: 跳过非法记录 {name}");
@@ -552,6 +542,33 @@ pub fn restart_all(store: &Store) -> Result<(), String> {
             eprintln!("jb: 跳过符号链接目录 {}", dir.display());
             continue;
         }
+        if !include_stopped && store.inspect(&name).state == State::Stopped {
+            stopped += 1;
+            continue;
+        }
+        targets.push(name);
+    }
+    if targets.is_empty() {
+        if stopped > 0 {
+            println!(
+                "jb: 没有需要重启的任务（{stopped} 个已显式停止的任务被跳过，jb restart --all 可连同它们一起重启）"
+            );
+        } else {
+            println!("jb: 没有可重启的任务（还没有登记任何任务，或者记录都被 jb rm 删掉了）");
+        }
+        return Ok(());
+    }
+    let total = targets.len();
+    if stopped > 0 {
+        println!(
+            "jb: 重启 {total} 个任务（跳过 {stopped} 个已显式停止的，jb restart --all 可连同它们一起重启）"
+        );
+    } else {
+        println!("jb: 重启全部 {total} 个任务");
+    }
+
+    let (mut ok, mut fail, mut unver) = (0usize, 0usize, 0usize);
+    for name in targets {
         let ins = store.inspect(&name);
         if ins.state == State::Unverified {
             eprintln!("jb: 跳过 {name}（pid 还活着但缺启动时间，无法确认）");

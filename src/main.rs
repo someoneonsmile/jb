@@ -82,13 +82,13 @@ fn dispatch(store: &Store, command: Command) -> Result<(), String> {
             let _lock = store.lock()?;
             each(&names, |name| commands::kill(store, name))
         }
-        Command::Restart { all: true, .. } => {
+        Command::Restart { all, names } => {
             let _lock = store.lock()?;
-            commands::restart_all(store)
-        }
-        Command::Restart { all: false, names } => {
-            let _lock = store.lock()?;
-            each(&names, |name| commands::restart(store, name))
+            if names.is_empty() {
+                commands::restart_all(store, all)
+            } else {
+                each(&names, |name| commands::restart(store, name))
+            }
         }
         Command::Rm { all: true, .. } => {
             let _lock = store.lock()?;

@@ -42,6 +42,8 @@ use clap::{Parser, Subcommand};
   unverified pid 还活着但缺启动时间，无法确认；jb stop/kill/rm 都不会动它，
              核对后手工删掉 <名字>/pid 和 <名字>/start 即可
 
+重启：jb restart 重启全部未停止的任务；jb restart --all 连已显式停止的也一起重启。
+
 数据目录：~/.local/state/jb/"
 )]
 pub struct Args {
@@ -104,16 +106,15 @@ pub enum Command {
         )]
         names: Vec<String>,
     },
-    /// 重启任务；全部重启用 --all
+    /// 重启任务；不指定名字时重启全部未停止的任务
     Restart {
-        /// 重启全部任务（包括被显式停止的）
+        /// 连同被 jb stop 显式停止的任务一起重启
         #[arg(short = 'a', long = "all", conflicts_with = "names")]
         all: bool,
         /// 任务名
         #[arg(
             value_name = "NAME",
             num_args = 1..,
-            required_unless_present = "all",
             conflicts_with = "all"
         )]
         names: Vec<String>,
