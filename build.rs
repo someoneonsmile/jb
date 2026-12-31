@@ -6,15 +6,23 @@ include!("src/cli.rs");
 
 use std::env;
 use std::error::Error;
-use std::fs::{File, create_dir_all};
+use std::fs::{File, OpenOptions, create_dir_all};
+use std::io::Write;
 
 use clap::CommandFactory;
 use clap_complete::{Shell, generate_to};
 use clap_mangen::Man;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    // 只由主包生成：依赖也会继承 SHELL_HELP_DIR，不能往依赖的源码/缓存目录写文件。
+    // CARGO_PRIMARY_PACKAGE 只在编译期可见，构建脚本运行时读不到，所以用 option_env!。
+    if option_env!("CARGO_PRIMARY_PACKAGE").is_none() {
+        return Ok(());
+    }
+
     // 补全内容由 clap 定义决定；这两个文件变了才需要重新生成。
     println!("cargo:rerun-if-changed=src/cli.rs");
+    println!("cargo:rerun-if-changed=completions/fish.fish");
     println!("cargo:rerun-if-changed=build.rs");
     // 环境变量本身也要触发重跑，否则先 cargo build 再 SHELL_HELP_DIR=... cargo build
     // 会命中缓存、不生成补全。
@@ -36,6 +44,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     for shell in shells {
         generate_to(shell, &mut cmd, &bin_name, &complete_dir)?;
     }
+
+    // clap 只生成静态定义，任务名需要运行时向 jb 查询，追加动态补全片段。
+    let mut fish = OpenOptions::new()
+        .append(true)
+        .open(complete_dir.join(format!("{bin_name}.fish")))?;
+    fish.write_all(include_str!("completions/fish.fish").as_bytes())?;
 
     // 生成 man 手册页（roff 源码，安装到 man1）
     let man_dir = outdir.join("man");
